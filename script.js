@@ -2844,3 +2844,54 @@ setTimeout(refreshTexts, 60);
         map.addControl(new ResetZoomControl());
     }, 300);
 })();
+
+
+// =========================================================
+// تفعيل الوضع الأوفلاين (Service Worker) ومؤشر حالة الشبكة
+// =========================================================
+(function initOfflineSupport() {
+    // 1. ربط ملف manifest.json تلقائياً
+    if (!document.querySelector('link[rel="manifest"]')) {
+        const link = document.createElement('link');
+        link.rel = 'manifest';
+        link.href = './manifest.json';
+        document.head.appendChild(link);
+    }
+
+    // 2. تسجيل Service Worker
+    if ('serviceWorker' in navigator && (window.location.protocol === 'http:' || window.location.protocol === 'https:')) {
+        window.addEventListener('load', function() {
+            navigator.serviceWorker.register('./sw.js').then(function() {
+                console.log('✅ وضع العمل بدون إنترنت (Offline Mode) مفعّل وجاهز.');
+            }).catch(function(err) {
+                console.warn('Service Worker:', err);
+            });
+        });
+    }
+
+    // 3. شريط تنبيه أنيق عند انقطاع أو عودة الإنترنت
+    function showNetToast(isOnline) {
+        let toast = document.getElementById('net-status-toast');
+        if (!toast) {
+            toast = document.createElement('div');
+            toast.id = 'net-status-toast';
+            toast.style.cssText = 'position:fixed; bottom:18px; left:50%; transform:translateX(-50%); z-index:99999; padding:8px 16px; border-radius:20px; font-size:12.5px; font-weight:bold; color:#fff; box-shadow:0 4px 12px rgba(0,0,0,0.25); transition:opacity 0.4s; pointer-events:none;';
+            document.body.appendChild(toast);
+        }
+        const isFr = (document.documentElement.dir === 'ltr' || (typeof currentLang !== 'undefined' && currentLang === 'fr'));
+        if (isOnline) {
+            toast.style.background = '#15803d';
+            toast.textContent = isFr ? '🟢 Connexion rétablie' : '🟢 تم استعادة الاتصال بالإنترنت';
+        } else {
+            toast.style.background = '#b45309';
+            toast.textContent = isFr ? '🟠 Mode Hors-Ligne actif (Calculs et GPS disponibles)' : '🟠 وضع بدون إنترنت نشط (الحسابات وGPS تعمل)';
+        }
+        toast.style.opacity = '1';
+        setTimeout(function() {
+            toast.style.opacity = '0';
+        }, 4000);
+    }
+
+    window.addEventListener('online', function() { showNetToast(true); });
+    window.addEventListener('offline', function() { showNetToast(false); });
+})();

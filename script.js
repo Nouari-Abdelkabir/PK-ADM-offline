@@ -175,12 +175,12 @@ function toggleAccordion(contentId, btnElement) {
 
 
 // 2. تحميل المكتبات
-// 2. تحميل المكتبات (مع إضافة مكتبة قراءة الإكسل SheetJS)
+// 2. تحميل المكتبات محلياً (100% بدون إنترنت)
 (function loadLibraries() {
     const badge = document.getElementById('status-badge');
     [
-        'https:/' + '/cdn.jsdelivr.net/npm/leaflet@1.9.4/dist/leaflet.css',
-        'https:/' + '/cdn.jsdelivr.net/npm/@geoman-io/leaflet-geoman-free@2.16.0/dist/leaflet-geoman.css'
+        './libs/leaflet.css',
+        './libs/leaflet-geoman.css'
     ].forEach(function(href) {
         const link = document.createElement('link');
         link.rel = 'stylesheet';
@@ -188,42 +188,39 @@ function toggleAccordion(contentId, btnElement) {
         document.head.appendChild(link);
     });
 
-    const leafletScript = document.createElement('script');
-    leafletScript.src = 'https:/' + '/cdn.jsdelivr.net/npm/leaflet@1.9.4/dist/leaflet.js';
-    leafletScript.onload = function() {
-        const turfScript = document.createElement('script');
-        turfScript.src = 'https:/' + '/cdn.jsdelivr.net/npm/@turf/turf@6/turf.min.js';
-        turfScript.onload = function() {
-            const geomanScript = document.createElement('script');
-            geomanScript.src = 'https:/' + '/cdn.jsdelivr.net/npm/@geoman-io/leaflet-geoman-free@2.16.0/dist/leaflet-geoman.min.js';
-                        geomanScript.onload = function() {
-                const xlsxScript = document.createElement('script');
-                xlsxScript.src = 'https:/' + '/cdn.jsdelivr.net/npm/xlsx@0.18.5/dist/xlsx.full.min.js';
-                xlsxScript.onload = function() {
-                    badge.style.background = '#c6f6d5';
-                    badge.innerText = '✅';
-                    initApp();
-                };
-                xlsxScript.onerror = function() {
-                    // خادم بديل في حال حجب jsDelivr
-                    const backupXlsx = document.createElement('script');
-                    backupXlsx.src = 'https:/' + '/://cloudflare.com';
-                    backupXlsx.onload = function() {
-                        badge.style.background = '#c6f6d5';
-                        badge.innerText = '✅';
-                        initApp();
-                    };
-                    document.body.appendChild(backupXlsx);
-                };
-                document.body.appendChild(xlsxScript);
-            };
-
-            document.body.appendChild(geomanScript);
+    function loadLocalScript(src, callback) {
+        const s = document.createElement('script');
+        s.src = src;
+        s.onload = callback;
+        s.onerror = function() {
+            console.error('❌ تعذر تحميل الملف المحلي:', src);
         };
-        document.body.appendChild(turfScript);
-    };
-    document.body.appendChild(leafletScript);
+        document.body.appendChild(s);
+    }
+
+            loadLocalScript('./libs/leaflet.js', function() {
+        loadLocalScript('./libs/turf.min.js', function() {
+            loadLocalScript('./libs/leaflet-geoman.js', function() {
+                loadLocalScript('./libs/jszip.min.js', function() {
+                    loadLocalScript('./libs/xlsx.full.min.js', function() {
+                        if (badge) {
+                            badge.style.background = '#c6f6d5';
+                            badge.innerText = '✅';
+                        }
+                        initApp();
+                    });
+                });
+            });
+        });
+    });
+
+  
+
+    
+
+   
 })();
+
 
 
 let map, stationsLayer, savedStations, superMajorPkLayer, majorPkLayer, mediumPkLayer, minorPkLayer, routesLayer;
@@ -247,9 +244,10 @@ function initApp() {
 
     
     // 1. الخريطة العادية (OpenStreetMap)
-    const osmLayer = L.tileLayer('https://{s}.tile.openstreetmap.org/{z}/{x}/{y}.png', {
-        attribution: '© OpenStreetMap',
-        maxZoom: 20
+    L.tileLayer('./tiles/{z}/{x}/{y}.png', {
+    minZoom: 6,
+    maxZoom: 16,
+    attribution: 'PK-ADM Offline'
     }).addTo(map);
 
        // 2. صور الأقمار الصناعية المجانية (Esri World Imagery) + أسماء المدن والطرق
@@ -1040,6 +1038,7 @@ function translateStationOrRouteName(text) {
 }
 
 function refreshAllStations() {
+    if (!stationsLayer) return; // ⬅️ أضف هذا السطر هنا لحماية الدالة
     stationsLayer.clearLayers();
     const listContainer = document.getElementById('stations-list-container');
     document.getElementById('stations-count').innerText = savedStations.length;
@@ -2894,4 +2893,343 @@ setTimeout(refreshTexts, 60);
 
     window.addEventListener('online', function() { showNetToast(true); });
     window.addEventListener('offline', function() { showNetToast(false); });
+})();
+
+
+// =========================================================
+// أداة تحميل وتخزين بلاطات الخريطة على طول مسارات الطرق السيارة (أوفلاين)
+// =========================================================
+// =========================================================
+// أداة تحميل وتصدير بلاطات الخريطة كملف tiles.zip (أوفلاين)
+// =========================================================
+// =========================================================
+// أداة تحميل وتصدير بلاطات الخريطة كملف tiles.zip (أوفلاين)
+// =========================================================
+(function initOfflineTileDownloader() {
+    function isFr() {
+        return (document.documentElement.dir === 'ltr' ||
+                document.documentElement.lang === 'fr' ||
+                (typeof currentLang !== 'undefined' && currentLang === 'fr'));
+    }
+
+    function latLonToTile(lat, lon, zoom) {
+        const n = Math.pow(2, zoom);
+        const x = Math.floor((lon + 180) / 360 * n);
+        const latRad = lat * Math.PI / 180;
+        const y = Math.floor((1 - Math.log(Math.tan(latRad) + 1 / Math.cos(latRad)) / Math.PI) / 2 * n);
+        return { x: x, y: y };
+    }
+
+    function collectAutorouteTiles(minZoom, maxZoom, currentViewOnly) {
+        const tileSet = new Set();
+
+        function addTileWithBuffer(lat, lon, z, buffer) {
+            const t = latLonToTile(lat, lon, z);
+            for (let dx = -buffer; dx <= buffer; dx++) {
+                for (let dy = -buffer; dy <= buffer; dy++) {
+                    tileSet.add(z + '/' + (t.x + dx) + '/' + (t.y + dy));
+                }
+            }
+        }
+
+        if (currentViewOnly && typeof map !== 'undefined' && map) {
+            const bounds = map.getBounds();
+            const sw = bounds.getSouthWest();
+            const ne = bounds.getNorthEast();
+            for (let z = minZoom; z <= maxZoom; z++) {
+                const tMin = latLonToTile(ne.lat, sw.lng, z);
+                const tMax = latLonToTile(sw.lat, ne.lng, z);
+                for (let x = Math.min(tMin.x, tMax.x); x <= Math.max(tMin.x, tMax.x); x++) {
+                    for (let y = Math.min(tMin.y, tMax.y); y <= Math.max(tMin.y, tMax.y); y++) {
+                        tileSet.add(z + '/' + x + '/' + y);
+                    }
+                }
+            }
+            return Array.from(tileSet);
+        }
+
+        if (typeof loadedLines !== 'undefined') {
+            Object.keys(loadedLines).forEach(function(id) {
+                const lineObj = loadedLines[id];
+                if (!lineObj || (lineObj.info && lineObj.info.isReverse)) return;
+
+                let coords = [];
+                if (lineObj.latlngs && Array.isArray(lineObj.latlngs)) {
+                    coords = lineObj.latlngs;
+                } else if (lineObj.layer && typeof lineObj.layer.getLatLngs === 'function') {
+                    coords = lineObj.layer.getLatLngs().flat(2);
+                }
+
+                for (let i = 0; i < coords.length; i += 5) {
+                    const pt = coords[i];
+                    const lat = pt.lat !== undefined ? pt.lat : pt[0];
+                    const lon = pt.lng !== undefined ? pt.lng : (pt.lon !== undefined ? pt.lon : pt[1]);
+                    if (typeof lat !== 'number' || typeof lon !== 'number') continue;
+
+                    for (let z = minZoom; z <= maxZoom; z++) {
+                        const buf = (z >= 13) ? 1 : 0;
+                        addTileWithBuffer(lat, lon, z, buf);
+                    }
+                }
+            });
+        }
+
+        if (typeof savedStations !== 'undefined' && Array.isArray(savedStations)) {
+            savedStations.forEach(function(st) {
+                if (typeof st.lat === 'number' && typeof st.lon === 'number') {
+                    for (let z = minZoom; z <= maxZoom; z++) {
+                        addTileWithBuffer(st.lat, st.lon, z, 1);
+                    }
+                }
+            });
+        }
+
+        return Array.from(tileSet);
+    }
+
+    const waitDrawer = setInterval(function() {
+        const drawer = document.getElementById('control-drawer');
+        if (!drawer || document.getElementById('offline-tiles-accordion-wrapper')) return;
+        clearInterval(waitDrawer);
+
+        const wrapper = document.createElement('div');
+        wrapper.id = 'offline-tiles-accordion-wrapper';
+        wrapper.style.cssText = 'margin-top: 8px; border-top: 1px solid #e2e8f0; padding-top: 8px;';
+
+        const toggleBtn = document.createElement('button');
+        toggleBtn.type = 'button';
+        toggleBtn.style.cssText = 'width: 100%; display: flex; align-items: center; justify-content: space-between; background: linear-gradient(135deg, #0f766e 0%, #0d9488 100%); color: #ffffff; border: none; border-radius: 8px; padding: 10px 12px; font-size: 13px; font-weight: bold; cursor: pointer; box-shadow: 0 2px 4px rgba(0,0,0,0.12);';
+
+        const titleSpan = document.createElement('span');
+        const arrowSpan = document.createElement('span');
+        arrowSpan.textContent = '▼';
+        arrowSpan.style.fontSize = '11px';
+        toggleBtn.appendChild(titleSpan);
+        toggleBtn.appendChild(arrowSpan);
+
+        const panel = document.createElement('div');
+        panel.style.cssText = 'display: none; background: #f0fdfa; border: 1px solid #99f6e4; border-radius: 8px; padding: 10px; margin-top: 6px; font-size: 12px;';
+
+        const modeLabel = document.createElement('label');
+        modeLabel.style.cssText = 'display:block; font-weight:bold; color:#134e4a; margin-bottom:4px;';
+
+        const modeSelect = document.createElement('select');
+        modeSelect.style.cssText = 'width:100%; padding:6px; border:1px solid #5eead4; border-radius:6px; font-size:12px; background:#fff; margin-bottom:8px;';
+
+        const progressWrap = document.createElement('div');
+        progressWrap.style.cssText = 'display:none; margin-bottom:8px;';
+        const progressBarBg = document.createElement('div');
+        progressBarBg.style.cssText = 'width:100%; height:10px; background:#ccfbf1; border-radius:5px; overflow:hidden;';
+        const progressBarFill = document.createElement('div');
+        progressBarFill.style.cssText = 'width:0%; height:100%; background:#0d9488; transition:width 0.2s;';
+        progressBarBg.appendChild(progressBarFill);
+        const progressText = document.createElement('div');
+        progressText.style.cssText = 'text-align:center; font-weight:bold; color:#0f766e; margin-top:4px; font-size:11.5px;';
+        progressWrap.appendChild(progressBarBg);
+        progressWrap.appendChild(progressText);
+
+        const btnRow = document.createElement('div');
+        btnRow.style.cssText = 'display:flex; gap:6px; margin-bottom:6px;';
+        const startBtn = document.createElement('button');
+        startBtn.type = 'button';
+        startBtn.style.cssText = 'flex:2; background:#0f766e; color:#fff; border:none; border-radius:6px; padding:8px; font-weight:bold; font-size:12px; cursor:pointer;';
+
+        const stopBtn = document.createElement('button');
+        stopBtn.type = 'button';
+        stopBtn.style.cssText = 'flex:1; background:#dc2626; color:#fff; border:none; border-radius:6px; padding:8px; font-weight:bold; font-size:12px; cursor:pointer; display:none;';
+
+        btnRow.appendChild(startBtn);
+        btnRow.appendChild(stopBtn);
+
+        const exportZipBtn = document.createElement('button');
+        exportZipBtn.type = 'button';
+        exportZipBtn.style.cssText = 'width:100%; background:#1e40af; color:#fff; border:none; border-radius:6px; padding:8px; font-weight:bold; font-size:12px; cursor:pointer;';
+
+        panel.appendChild(modeLabel);
+        panel.appendChild(modeSelect);
+        panel.appendChild(progressWrap);
+        panel.appendChild(btnRow);
+        panel.appendChild(exportZipBtn);
+
+        wrapper.appendChild(toggleBtn);
+        wrapper.appendChild(panel);
+        drawer.appendChild(wrapper);
+
+        let isDownloading = false;
+        let abortFlag = false;
+
+        function refreshTexts() {
+            const fr = isFr();
+            titleSpan.textContent = fr ? '🗺️ Carte Hors-Ligne (Télécharger / ZIP)' : '🗺️ الخريطة بدون إنترنت (حفظ وتصدير)';
+            modeLabel.textContent = fr ? 'Niveau de détail à sauvegarder :' : 'اختر مستوى الدقة المراد حفظه:';
+            const prevVal = modeSelect.value;
+            modeSelect.innerHTML = '';
+
+            const opts = [
+                { val: 'med', text: fr ? 'Toutes les autoroutes (Zoom 7 → 12 - Rapide)' : 'كل الطرق السيارة (زوم 7 إلى 12 - سريع)' },
+                { val: 'high', text: fr ? 'Toutes les autoroutes (Zoom 7 → 14 - Détaillé)' : 'كل الطرق السيارة (زوم 7 إلى 14 - زوم قريب)' },
+                { val: 'view', text: fr ? "Zone affichée à l'écran (Zoom → 16 - Très proche)" : 'المنطقة الظاهرة حالياً (حتى زوم 16 - دقيق جداً)' }
+            ];
+            opts.forEach(function(o) {
+                const opt = document.createElement('option');
+                opt.value = o.val;
+                opt.textContent = o.text;
+                modeSelect.appendChild(opt);
+            });
+            if (prevVal) modeSelect.value = prevVal;
+
+            startBtn.textContent = fr ? '📥 1. Sauvegarder les tuiles' : '📥 1. حفظ البلاطات في الذاكرة';
+            stopBtn.textContent = fr ? '⏹ Stop' : '⏹ إيقاف';
+            exportZipBtn.textContent = fr ? '📦 2. Exporter dossier tiles.zip' : '📦 2. تصدير مجلد الصور (tiles.zip)';
+        }
+
+        toggleBtn.addEventListener('click', function() {
+            const isHidden = (panel.style.display === 'none');
+            panel.style.display = isHidden ? 'block' : 'none';
+            arrowSpan.textContent = isHidden ? '▲' : '▼';
+            if (isHidden) refreshTexts();
+        });
+
+        stopBtn.addEventListener('click', function() {
+            abortFlag = true;
+        });
+
+        startBtn.addEventListener('click', async function() {
+            const fr = isFr();
+            if (!navigator.onLine) {
+                alert(fr ? '⚠️ Connectez-vous à Internet.' : '⚠️ يرجى الاتصال بالإنترنت أولاً.');
+                return;
+            }
+            if (isDownloading) return;
+
+            const mode = modeSelect.value;
+            let tiles = [];
+            if (mode === 'med') tiles = collectAutorouteTiles(7, 12, false);
+            else if (mode === 'high') tiles = collectAutorouteTiles(7, 14, false);
+            else tiles = collectAutorouteTiles(Math.max(10, map.getZoom()), 16, true);
+
+            if (tiles.length === 0) {
+                alert(fr ? '⚠️ Aucun tracé chargé.' : '⚠️ تأكد من تحميل مسارات الطرق السيارة على الخريطة أولاً.');
+                return;
+            }
+
+            isDownloading = true;
+            abortFlag = false;
+            startBtn.disabled = true;
+            startBtn.style.opacity = '0.6';
+            stopBtn.style.display = 'block';
+            progressWrap.style.display = 'block';
+
+            const cache = await caches.open('pk-adm-map-tiles-v3');
+            const subdomains = ['a', 'b', 'c'];
+            let done = 0;
+
+            const batchSize = 4;
+            for (let i = 0; i < tiles.length; i += batchSize) {
+                if (abortFlag) break;
+                const batch = tiles.slice(i, i + batchSize);
+
+                await Promise.all(batch.map(async function(coordKey, idx) {
+                    const sub = subdomains[(i + idx) % subdomains.length];
+                    const url = 'https://' + sub + '.tile.openstreetmap.org/' + coordKey + '.png';
+                    try {
+                        const existing = await cache.match(url);
+                        if (!existing) {
+                            const res = await fetch(url);
+                            if (res && res.ok) {
+                                for (const s of subdomains) {
+                                    const subUrl = 'https://' + s + '.tile.openstreetmap.org/' + coordKey + '.png';
+                                    await cache.put(subUrl, res.clone());
+                                }
+                            }
+                        }
+                    } catch (e) {}
+                    done++;
+                }));
+
+                const pct = Math.round((done / tiles.length) * 100);
+                progressBarFill.style.width = pct + '%';
+                progressText.textContent = fr
+                    ? ('Téléchargement : ' + done + ' / ' + tiles.length + ' (' + pct + '%)')
+                    : ('جاري الحفظ: ' + done + ' من ' + tiles.length + ' (' + pct + '%)');
+
+                await new Promise(function(r) { setTimeout(r, 120); });
+            }
+
+            isDownloading = false;
+            startBtn.disabled = false;
+            startBtn.style.opacity = '1';
+            stopBtn.style.display = 'none';
+
+            progressText.textContent = abortFlag
+                ? (fr ? '⏹ Interrompu (' + done + ')' : '⏹ تم الإيقاف (حُفظ ' + done + ')')
+                : (fr ? '✅ Terminé ! Cliquez sur Exporter ZIP.' : '✅ اكتمل الحفظ! اضغط الآن على تصدير (tiles.zip).');
+        });
+
+        exportZipBtn.addEventListener('click', async function() {
+            const fr = isFr();
+            if (typeof JSZip === 'undefined') {
+                alert(fr ? '⚠️ Bibliothèque jszip.min.js manquante dans libs/' : '⚠️ تأكد من وجود ملف jszip.min.js داخل مجلد libs/');
+                return;
+            }
+
+            const cache = await caches.open('pk-adm-map-tiles-v3');
+            const requests = await cache.keys();
+            if (requests.length === 0) {
+                alert(fr ? "⚠️ Aucune tuile en cache. Cliquez d'abord sur Sauvegarder." : '⚠️ لا توجد بلاطات محفوظة بعد. اضغط أولاً على زر (1. حفظ البلاطات في الذاكرة).');
+                return;
+            }
+
+            progressWrap.style.display = 'block';
+            progressBarFill.style.width = '50%';
+            progressText.textContent = fr ? '⏳ Création du fichier tiles.zip...' : '⏳ جاري تجميع وضغط الصور في ملف tiles.zip...';
+
+            const zip = new JSZip();
+            const tilesFolder = zip.folder('tiles');
+            const addedPaths = new Set();
+
+            for (const req of requests) {
+                const urlObj = new URL(req.url);
+                const segments = urlObj.pathname.split('/').filter(Boolean);
+                if (segments.length >= 3) {
+                    const tilePath = segments.slice(-3).join('/');
+                    if (tilePath.endsWith('.png') && !addedPaths.has(tilePath)) {
+                        addedPaths.add(tilePath);
+                        const res = await cache.match(req);
+                        if (res) {
+                            // الكود الجديد:
+                            const buffer = await res.arrayBuffer();
+                            tilesFolder.file(tilePath, buffer);
+
+                        }
+                    }
+                }
+            }
+
+            const zipBlob = (typeof zip.generateAsync === 'function')
+            ? await zip.generateAsync({ type: 'blob', compression: 'STORE' })
+            : zip.generate({ type: 'blob', compression: 'STORE' });
+
+
+            const a = document.createElement('a');
+            a.href = URL.createObjectURL(zipBlob);
+            a.download = 'tiles.zip';
+            document.body.appendChild(a);
+            a.click();
+            a.remove();
+
+            progressBarFill.style.width = '100%';
+            progressText.textContent = fr
+                ? ('✅ Exporté : ' + addedPaths.size + ' images dans tiles.zip')
+                : ('✅ تم التصدير بنجاح! (' + addedPaths.size + ' صورة داخل tiles.zip)');
+        });
+
+        refreshTexts();
+        const langBtn = document.getElementById('lang-btn');
+        if (langBtn) {
+            langBtn.addEventListener('click', function() {
+                setTimeout(refreshTexts, 60);
+            });
+        }
+    }, 500);
 })();

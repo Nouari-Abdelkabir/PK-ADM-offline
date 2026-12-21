@@ -1,21 +1,27 @@
 // =========================================================
-// Service Worker (sw.js) - تشغيل التطبيق والخريطة بدون إنترنت
+// Service Worker (sw.js) - v3 معالجة صالحة 100% لبلاطات الخريطة
 // =========================================================
-const CACHE_NAME = 'pk-adm-offline-v1';
-const MAP_TILES_CACHE = 'pk-adm-map-tiles-v1';
+const CACHE_NAME = 'pk-adm-offline-v3';
+const MAP_TILES_CACHE = 'pk-adm-map-tiles-v3';
 
-// الملفات الأساسية للتطبيق التي تُحفظ فور أول تشغيل
 const CORE_ASSETS = [
     './',
     './index.html',
+    './style.css',
     './script.js',
     './tarifs_calculator.js',
     './simulation.js',
     './dispatch_zones.js',
-    './manifest.json'
+    './manifest.json',
+    './libs/leaflet.css',
+    './libs/leaflet-geoman.css',
+    './libs/leaflet.js',
+    './libs/turf.min.js',
+    './libs/leaflet-geoman.min.js',
+    './libs/xlsx.full.min.js',
+    './libs/leaflet-geoman.js'
 ];
 
-// 1. تثبيت وحفظ ملفات التطبيق
 self.addEventListener('install', function(event) {
     self.skipWaiting();
     event.waitUntil(
@@ -29,7 +35,6 @@ self.addEventListener('install', function(event) {
     );
 });
 
-// 2. تنظيف النسخ القديمة
 self.addEventListener('activate', function(event) {
     event.waitUntil(
         caches.keys().then(function(keys) {
@@ -46,40 +51,45 @@ self.addEventListener('activate', function(event) {
     );
 });
 
-// 3. اعتراض الطلبات: تقديم الملفات وبلاطات الخريطة من الذاكرة عند انقطاع الإنترنت
 self.addEventListener('fetch', function(event) {
     if (event.request.method !== 'GET') return;
 
     const url = event.request.url;
     const isMapTile = url.includes('tile.openstreetmap.org') ||
                       url.includes('arcgisonline.com') ||
-                      url.includes('https://googleapis.com') ||
+                      url.includes('googleapis.com') ||
                       url.includes('cartocdn.com');
 
-    // أ) تخزين صور الخريطة تلقائياً أثناء التصفح لاستخدامها أوفلاين
+    // 1. بلاطات الخريطة: إرجاع البلاطة المحفوظة أو Response(null, 204) صالح
     if (isMapTile) {
         event.respondWith(
             caches.open(MAP_TILES_CACHE).then(function(cache) {
                 return cache.match(event.request).then(function(cachedTile) {
-                    const fetchPromise = fetch(event.request).then(function(networkRes) {
+                    if (cachedTile) {
+                        fetch(event.request).then(function(netRes) {
+                            if (netRes && netRes.ok) cache.put(event.request, netRes.clone());
+                        }).catch(function() {});
+                        return cachedTile;
+                    }
+
+                    return fetch(event.request).then(function(networkRes) {
                         if (networkRes && networkRes.ok) {
                             cache.put(event.request, networkRes.clone());
                         }
                         return networkRes;
                     }).catch(function() {
-                        return cachedTile;
+                        return new Response(null, { status: 204, statusText: 'Offline Tile' });
                     });
-                    return cachedTile || fetchPromise;
                 });
             })
         );
         return;
     }
 
-    // ب) ملفات التطبيق ومكتبات Leaflet: تحديث ذكي مع العمل الكامل أوفلاين
+    // 2. ملفات التطبيق الأساسية
     event.respondWith(
         caches.match(event.request).then(function(cachedRes) {
-            const networkFetch = fetch(event.request).then(function(networkRes) {
+            return cachedRes || fetch(event.request).then(function(networkRes) {
                 if (networkRes && networkRes.ok) {
                     const resClone = networkRes.clone();
                     caches.open(CACHE_NAME).then(function(cache) {
@@ -88,10 +98,8 @@ self.addEventListener('fetch', function(event) {
                 }
                 return networkRes;
             }).catch(function() {
-                return cachedRes;
+                return new Response(null, { status: 503, statusText: 'Offline' });
             });
-
-            return cachedRes || networkFetch;
         })
     );
 });

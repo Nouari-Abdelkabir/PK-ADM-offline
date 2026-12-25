@@ -174,56 +174,42 @@ function toggleAccordion(contentId, btnElement) {
 }
 
 
-// 2. تحميل المكتبات
-// 2. تحميل المكتبات (مع إضافة مكتبة قراءة الإكسل SheetJS)
+// 2. تحميل المكتبات محلياً من مجلد libs (يعمل مع الإنترنت وبدون إنترنت)
 (function loadLibraries() {
     const badge = document.getElementById('status-badge');
-    [
-        'https:/' + '/cdn.jsdelivr.net/npm/leaflet@1.9.4/dist/leaflet.css',
-        'https:/' + '/cdn.jsdelivr.net/npm/@geoman-io/leaflet-geoman-free@2.16.0/dist/leaflet-geoman.css'
-    ].forEach(function(href) {
+    ['./libs/leaflet.css', './libs/leaflet-geoman.css'].forEach(function(href) {
         const link = document.createElement('link');
         link.rel = 'stylesheet';
         link.href = href;
         document.head.appendChild(link);
     });
 
-    const leafletScript = document.createElement('script');
-    leafletScript.src = 'https:/' + '/cdn.jsdelivr.net/npm/leaflet@1.9.4/dist/leaflet.js';
-    leafletScript.onload = function() {
-        const turfScript = document.createElement('script');
-        turfScript.src = 'https:/' + '/cdn.jsdelivr.net/npm/@turf/turf@6/turf.min.js';
-        turfScript.onload = function() {
-            const geomanScript = document.createElement('script');
-            geomanScript.src = 'https:/' + '/cdn.jsdelivr.net/npm/@geoman-io/leaflet-geoman-free@2.16.0/dist/leaflet-geoman.min.js';
-                        geomanScript.onload = function() {
-                const xlsxScript = document.createElement('script');
-                xlsxScript.src = 'https:/' + '/cdn.jsdelivr.net/npm/xlsx@0.18.5/dist/xlsx.full.min.js';
-                xlsxScript.onload = function() {
-                    badge.style.background = '#c6f6d5';
-                    badge.innerText = '✅';
-                    initApp();
-                };
-                xlsxScript.onerror = function() {
-                    // خادم بديل في حال حجب jsDelivr
-                    const backupXlsx = document.createElement('script');
-                    backupXlsx.src = 'https:/' + '/://cloudflare.com';
-                    backupXlsx.onload = function() {
+    function loadScript(src, callback) {
+        const s = document.createElement('script');
+        s.src = src;
+        s.onload = callback;
+        s.onerror = function() {
+            console.warn('تعذر تحميل:', src);
+            if (callback) callback();
+        };
+        document.body.appendChild(s);
+    }
+
+    loadScript('./libs/leaflet.js', function() {
+        loadScript('./libs/turf.min.js', function() {
+            loadScript('./libs/leaflet-geoman.min.js', function() {
+                loadScript('./libs/xlsx.full.min.js', function() {
+                    if (badge) {
                         badge.style.background = '#c6f6d5';
                         badge.innerText = '✅';
-                        initApp();
-                    };
-                    document.body.appendChild(backupXlsx);
-                };
-                document.body.appendChild(xlsxScript);
-            };
-
-            document.body.appendChild(geomanScript);
-        };
-        document.body.appendChild(turfScript);
-    };
-    document.body.appendChild(leafletScript);
+                    }
+                    initApp();
+                });
+            });
+        });
+    });
 })();
+
 
 
 let map, stationsLayer, savedStations, superMajorPkLayer, majorPkLayer, mediumPkLayer, minorPkLayer, routesLayer;
@@ -246,16 +232,22 @@ let savedRoutesCoords = JSON.parse(localStorage.getItem('customAllRoutesCoords')
 function initApp() {
     map = L.map('map').setView([32.8, -6.5], 6);
 
-    
-    // 1. الخريطة العادية (OpenStreetMap)
-    const osmLayer = L.tileLayer('https://{s}.tile.openstreetmap.org/{z}/{x}/{y}.png', {
-        attribution: '© OpenStreetMap',
-        maxZoom: 20
-    }).addTo(map);
+    // 1. الخريطة الهجينة (تقرأ من مجلد tiles/ محلياً بدون إنترنت + OpenStreetMap عند توفر الإنترنت)
+    const localTiles = L.tileLayer('./tiles/{z}/{x}/{y}.png', {
+        maxZoom: 20,
+        errorTileUrl: 'data:image/gif;base64,R0lGODlhAQABAIAAAAAAAP///yH5BAEAAAAALAAAAAABAAEAAAIBRAA7'
+    });
 
-       // 2. صور الأقمار الصناعية المجانية (Esri World Imagery) + أسماء المدن والطرق
+    const onlineOsm = L.tileLayer('https://{s}.tile.openstreetmap.org/{z}/{x}/{y}.png', {
+        attribution: '© OpenStreetMap | PK-ADM',
+        maxZoom: 20
+    });
+
+    const osmLayer = L.layerGroup([localTiles, onlineOsm]).addTo(map);
+
+    // 2. صور الأقمار الصناعية (Esri World Imagery)
     const esriSat = L.tileLayer([
-        'https:/', 'server.arcgisonline.com', 'ArcGIS', 'rest', 'services',
+        'https:/', 'https://arcgisonline.com', 'ArcGIS', 'rest', 'services',
         'World_Imagery', 'MapServer', 'tile', '{z}', '{y}', '{x}'
     ].join('/'), {
         attribution: '© Esri World Imagery',
@@ -263,12 +255,11 @@ function initApp() {
     });
 
     const esriLabels = L.tileLayer([
-        'https:/', 'server.arcgisonline.com', 'ArcGIS', 'rest', 'services',
+        'https:/', 'https://arcgisonline.com', 'ArcGIS', 'rest', 'services',
         'Reference', 'World_Boundaries_and_Places', 'MapServer', 'tile', '{z}', '{y}', '{x}'
     ].join('/'), {
         maxZoom: 19
     });
-
 
     const satelliteLayer = L.layerGroup([esriSat, esriLabels]);
 
@@ -2989,23 +2980,17 @@ setTimeout(refreshTexts, 60);
             return Array.from(tileSet);
         }
 
-        if (typeof loadedLines !== 'undefined') {
+            if (typeof loadedLines !== 'undefined') {
             Object.keys(loadedLines).forEach(function(id) {
                 const lineObj = loadedLines[id];
                 if (!lineObj || (lineObj.info && lineObj.info.isReverse)) return;
 
-                let coords = [];
-                if (lineObj.latlngs && Array.isArray(lineObj.latlngs)) {
-                    coords = lineObj.latlngs;
-                } else if (lineObj.layer && typeof lineObj.layer.getLatLngs === 'function') {
-                    coords = lineObj.layer.getLatLngs().flat(2);
-                }
-
-                for (let i = 0; i < coords.length; i += 5) {
-                    const pt = coords[i];
-                    const lat = pt.lat !== undefined ? pt.lat : pt[0];
-                    const lon = pt.lng !== undefined ? pt.lng : (pt.lon !== undefined ? pt.lon : pt[1]);
-                    if (typeof lat !== 'number' || typeof lon !== 'number') continue;
+                const coords = Array.isArray(lineObj.coords) ? lineObj.coords : [];
+                for (let i = 0; i < coords.length; i += 3) {
+                    const pt = coords[i]; // [lon, lat]
+                    const lon = Number(pt[0]);
+                    const lat = Number(pt[1]);
+                    if (isNaN(lat) || isNaN(lon)) continue;
 
                     for (let z = minZoom; z <= maxZoom; z++) {
                         const buf = (z >= 13) ? 1 : 0;
@@ -3014,6 +2999,7 @@ setTimeout(refreshTexts, 60);
                 }
             });
         }
+
 
         if (typeof savedStations !== 'undefined' && Array.isArray(savedStations)) {
             savedStations.forEach(function(st) {
@@ -3161,7 +3147,7 @@ setTimeout(refreshTexts, 60);
             stopBtn.style.display = 'block';
             progressWrap.style.display = 'block';
 
-            const cache = await caches.open('pk-adm-map-tiles-v3');
+            const cache = await caches.open('pk-adm-map-tiles-v4');
             const subdomains = ['a', 'b', 'c'];
             let done = 0;
 
@@ -3214,7 +3200,7 @@ setTimeout(refreshTexts, 60);
                 return;
             }
 
-            const cache = await caches.open('pk-adm-map-tiles-v3');
+            const cache = await caches.open('pk-adm-map-tiles-v4');
             const requests = await cache.keys();
             if (requests.length === 0) {
                 alert(fr ? "⚠️ Aucune tuile en cache. Cliquez d'abord sur Sauvegarder." : '⚠️ لا توجد بلاطات محفوظة بعد. اضغط أولاً على زر (1. حفظ البلاطات في الذاكرة).');

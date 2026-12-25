@@ -2,8 +2,10 @@
   "appId": "ma.adm.pkoffline",
   "appName": "PK ADM",
   "webDir": "www",
-  "bundledWebRuntime": false,
   "server": {
-    "androidScheme": "http"
+    "androidScheme": "https"
+  },
+  "android": {
+    "allowMixedContent": true
   }
 }

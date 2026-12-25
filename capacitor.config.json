@@ -1,0 +1,9 @@
+{
+  "appId": "ma.adm.pkoffline",
+  "appName": "PK ADM",
+  "webDir": "www",
+  "bundledWebRuntime": false,
+  "server": {
+    "androidScheme": "http"
+  }
+}

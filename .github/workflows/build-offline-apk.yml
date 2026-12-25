@@ -48,19 +48,20 @@ jobs:
           MANIFEST="android/app/src/main/AndroidManifest.xml"
           sed -i 's|<uses-permission android:name="android.permission.INTERNET" />|<uses-permission android:name="android.permission.INTERNET" />\n    <uses-permission android:name="android.permission.ACCESS_FINE_LOCATION" />\n    <uses-permission android:name="android.permission.ACCESS_COARSE_LOCATION" />|' $MANIFEST
 
-      - name: 7. Sync Web Files & Build Debug APK
+      - name: 7. Sync Web Files & Build APK
         run: |
           npx cap sync android
           cd android
           chmod +x gradlew
           ./gradlew assembleDebug
+          cp app/build/outputs/apk/debug/app-debug.apk ../PK-ADM-Offline.apk
 
-      - name: 8. Rename APK & Publish Release on GitHub
+      - name: 8. Publish PK-ADM-Offline.apk on GitHub Releases
         uses: softprops/action-gh-release@v2
         with:
           tag_name: v1.0-offline
           name: PK-ADM Offline v1.0
-          body: "نسخة PK-ADM مدمجة بجميع الملفات والخرائط للعمل بدون إنترنت (Offline)."
-          files: android/app/build/outputs/apk/debug/app-debug.apk
+          body: "تطبيق PK-ADM مدمج بجميع الملفات والخرائط للعمل بدون إنترنت (Offline)."
+          files: PK-ADM-Offline.apk
         env:
           GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}

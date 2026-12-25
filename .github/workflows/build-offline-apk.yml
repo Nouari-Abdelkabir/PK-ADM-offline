@@ -27,21 +27,27 @@ jobs:
           distribution: 'temurin'
           java-version: '17'
 
-      - name: 4. Prepare www folder with all offline assets
+      - name: 4. Prepare www and assets folders
         run: |
-          mkdir -p www
+          mkdir -p www assets
           cp -r *.html *.css *.js *.json *.png www/ 2>/dev/null || true
           for dir in axes image libs tiles; do
             if [ -d "$dir" ]; then
               cp -r "$dir" www/
             fi
           done
+          if [ -f "icon-512.png" ]; then
+            cp icon-512.png assets/icon-only.png
+            cp icon-512.png assets/icon-foreground.png
+          fi
 
-      - name: 5. Initialize Capacitor & Android Project
+      - name: 5. Initialize Capacitor, Android & Generate App Icons
         run: |
           npm init -y
-          npm install @capacitor/core@6 @capacitor/cli@6 @capacitor/android@6
+          npm install @capacitor/core@6 @capacitor/cli@6 @capacitor/android@6 @capacitor/assets
           npx cap add android
+          npx capacitor-assets generate --android --iconBackgroundColor '#004b87'
+
 
       - name: 6. Enable GPS Permissions in AndroidManifest.xml
         run: |

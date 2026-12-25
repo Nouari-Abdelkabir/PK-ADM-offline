@@ -175,12 +175,12 @@ function toggleAccordion(contentId, btnElement) {
 
 
 // 2. تحميل المكتبات
-// 2. تحميل المكتبات محلياً (100% بدون إنترنت)
+// 2. تحميل المكتبات (مع إضافة مكتبة قراءة الإكسل SheetJS)
 (function loadLibraries() {
     const badge = document.getElementById('status-badge');
     [
-        './libs/leaflet.css',
-        './libs/leaflet-geoman.css'
+        'https:/' + '/cdn.jsdelivr.net/npm/leaflet@1.9.4/dist/leaflet.css',
+        'https:/' + '/cdn.jsdelivr.net/npm/@geoman-io/leaflet-geoman-free@2.16.0/dist/leaflet-geoman.css'
     ].forEach(function(href) {
         const link = document.createElement('link');
         link.rel = 'stylesheet';
@@ -188,42 +188,46 @@ function toggleAccordion(contentId, btnElement) {
         document.head.appendChild(link);
     });
 
-    function loadLocalScript(src, callback) {
-        const s = document.createElement('script');
-        s.src = src;
-        s.onload = callback;
-        s.onerror = function() {
-            console.error('❌ تعذر تحميل الملف المحلي:', src);
-        };
-        document.body.appendChild(s);
-    }
-
-            loadLocalScript('./libs/leaflet.js', function() {
-        loadLocalScript('./libs/turf.min.js', function() {
-            loadLocalScript('./libs/leaflet-geoman.js', function() {
-                loadLocalScript('./libs/jszip.min.js', function() {
-                    loadLocalScript('./libs/xlsx.full.min.js', function() {
-                        if (badge) {
-                            badge.style.background = '#c6f6d5';
-                            badge.innerText = '✅';
-                        }
+    const leafletScript = document.createElement('script');
+    leafletScript.src = 'https:/' + '/cdn.jsdelivr.net/npm/leaflet@1.9.4/dist/leaflet.js';
+    leafletScript.onload = function() {
+        const turfScript = document.createElement('script');
+        turfScript.src = 'https:/' + '/cdn.jsdelivr.net/npm/@turf/turf@6/turf.min.js';
+        turfScript.onload = function() {
+            const geomanScript = document.createElement('script');
+            geomanScript.src = 'https:/' + '/cdn.jsdelivr.net/npm/@geoman-io/leaflet-geoman-free@2.16.0/dist/leaflet-geoman.min.js';
+                        geomanScript.onload = function() {
+                const xlsxScript = document.createElement('script');
+                xlsxScript.src = 'https:/' + '/cdn.jsdelivr.net/npm/xlsx@0.18.5/dist/xlsx.full.min.js';
+                xlsxScript.onload = function() {
+                    badge.style.background = '#c6f6d5';
+                    badge.innerText = '✅';
+                    initApp();
+                };
+                xlsxScript.onerror = function() {
+                    // خادم بديل في حال حجب jsDelivr
+                    const backupXlsx = document.createElement('script');
+                    backupXlsx.src = 'https:/' + '/://cloudflare.com';
+                    backupXlsx.onload = function() {
+                        badge.style.background = '#c6f6d5';
+                        badge.innerText = '✅';
                         initApp();
-                    });
-                });
-            });
-        });
-    });
+                    };
+                    document.body.appendChild(backupXlsx);
+                };
+                document.body.appendChild(xlsxScript);
+            };
 
-  
-
-    
-
-   
+            document.body.appendChild(geomanScript);
+        };
+        document.body.appendChild(turfScript);
+    };
+    document.body.appendChild(leafletScript);
 })();
 
 
-
 let map, stationsLayer, savedStations, superMajorPkLayer, majorPkLayer, mediumPkLayer, minorPkLayer, routesLayer;
+let minorPkPointsData = [];
 let loadedLines = {};
 let routePolylines = {};
 let isEditing = false;
@@ -244,10 +248,9 @@ function initApp() {
 
     
     // 1. الخريطة العادية (OpenStreetMap)
-    L.tileLayer('./tiles/{z}/{x}/{y}.png', {
-    minZoom: 6,
-    maxZoom: 16,
-    attribution: 'PK-ADM Offline'
+    const osmLayer = L.tileLayer('https://{s}.tile.openstreetmap.org/{z}/{x}/{y}.png', {
+        attribution: '© OpenStreetMap',
+        maxZoom: 20
     }).addTo(map);
 
        // 2. صور الأقمار الصناعية المجانية (Esri World Imagery) + أسماء المدن والطرق
@@ -303,6 +306,7 @@ function initApp() {
     });
 
     map.on('zoomend', updatePkVisibility);
+    map.on('moveend', updatePkVisibility);
             map.on('click', function(e) {
         const clickedPt = turf.point([e.latlng.lng, e.latlng.lat]);
         let closestRouteId = null;
@@ -347,6 +351,7 @@ function renderAllRoutes(fitMap) {
     majorPkLayer.clearLayers();
     if (mediumPkLayer) mediumPkLayer.clearLayers(); // 👈 أضف هذا السطر
     minorPkLayer.clearLayers();
+    minorPkPointsData = [];
     loadedLines = {};
     routePolylines = {};
 
@@ -462,21 +467,33 @@ function renderAllRoutes(fitMap) {
             }
            
 
-            L.circleMarker([lat, lon], {
-                
-                radius: isSuperMajor ? 2.5 : isMajor ? 2 : isMedium ? 1.5 : 1.2, // أحجام صغيرة جداً وثابتة بالبكسل
-                color: '#1a202c',
-                fillColor: isSuperMajor ? '#ef4444' : isMajor ? '#ecc94b' : isMedium ? '#38bdf8' : '#ffffff',
-                fillOpacity: 1,
-                weight: 0.9 // إطار رفيع جداً حتى لا يضخّم النقطة
-            })
-            .addTo(targetLayer)
-            .bindTooltip('PK ' + realPK, {
-                permanent: route.hasReverse,
-                direction: dir,
-                offset: offsetVal,
-                className: 'pk-label'
-            });
+            if (targetLayer === minorPkLayer) {
+                // حفظ البيانات فقط دون إنشاء عنصر ثقيل على الخريطة الآن
+                minorPkPointsData.push({
+                    lat: lat,
+                    lon: lon,
+                    label: 'PK ' + realPK,
+                    permanent: Boolean(route.hasReverse),
+                    dir: dir,
+                    offset: offsetVal
+                });
+            } else {
+                // رسم النقاط الرئيسية (5 كم، 10 كم، 50 كم) كالمعتاد لأن عددها قليل وخفيف
+                L.circleMarker([lat, lon], {
+                    radius: isSuperMajor ? 2.5 : isMajor ? 2 : 1.5,
+                    color: '#1a202c',
+                    fillColor: isSuperMajor ? '#ef4444' : isMajor ? '#ecc94b' : '#38bdf8',
+                    fillOpacity: 1,
+                    weight: 0.9
+                })
+                .addTo(targetLayer)
+                .bindTooltip('PK ' + realPK, {
+                    permanent: route.hasReverse,
+                    direction: dir,
+                    offset: offsetVal,
+                    className: 'pk-label'
+                });
+            }
 
 
         }
@@ -511,12 +528,36 @@ function updatePkVisibility() {
     }
 
     // 4. الطبقة التفصيلية (كل 1 كم والبدالات): تظهر من زوم 15 فما فوق
-        // 4. الطبقة التفصيلية (كل 1 كم والبدالات): تظهر من زوم 15 فما فوق
-    if (currentZoom >= 20) {
+        // 4. الطبقة التفصيلية (كل 1 كم والبدالات): ترسم النقاط الظاهرة داخل الشاشة فقط من زوم 14
+    minorPkLayer.clearLayers();
+    if (currentZoom >= 14) {
         if (!map.hasLayer(minorPkLayer)) map.addLayer(minorPkLayer);
+        const viewBounds = map.getBounds().pad(0.15);
+
+        for (let i = 0; i < minorPkPointsData.length; i++) {
+            const p = minorPkPointsData[i];
+            if (viewBounds.contains([p.lat, p.lon])) {
+                L.circleMarker([p.lat, p.lon], {
+                    radius: 1.2,
+                    color: '#1a202c',
+                    fillColor: '#ffffff',
+                    fillOpacity: 1,
+                    weight: 0.9
+                })
+                .addTo(minorPkLayer)
+                .bindTooltip(p.label, {
+                    permanent: p.permanent,
+                    direction: p.dir,
+                    offset: p.offset,
+                    className: 'pk-label'
+                });
+            }
+        }
     } else {
         if (map.hasLayer(minorPkLayer)) map.removeLayer(minorPkLayer);
     }
+
+
 
     // تغيير حجم الشعارات والخطوط بـ CSS فقط بدون مسح وإعادة رسم المحطات
     const container = map.getContainer();

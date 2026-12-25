@@ -245,23 +245,21 @@ function initApp() {
 
     const osmLayer = L.layerGroup([localTiles, onlineOsm]).addTo(map);
 
-    // 2. صور الأقمار الصناعية (Esri World Imagery)
-    const esriSat = L.tileLayer([
-        'https:/', 'https://arcgisonline.com', 'ArcGIS', 'rest', 'services',
-        'World_Imagery', 'MapServer', 'tile', '{z}', '{y}', '{x}'
-    ].join('/'), {
-        attribution: '© Esri World Imagery',
-        maxZoom: 19
-    });
+    // 2. صور الأقمار الصناعية (Esri World Imagery) + أسماء المدن والطرق
+    const esriBase = ['https:/', 'server' + '.arcgisonline.com', 'ArcGIS', 'rest', 'services'].join('/');
 
-    const esriLabels = L.tileLayer([
-        'https:/', 'https://arcgisonline.com', 'ArcGIS', 'rest', 'services',
-        'Reference', 'World_Boundaries_and_Places', 'MapServer', 'tile', '{z}', '{y}', '{x}'
-    ].join('/'), {
-        maxZoom: 19
-    });
+    const esriSat = L.tileLayer(
+        esriBase + '/World_Imagery/MapServer/tile/{z}/{y}/{x}',
+        { attribution: '© Esri World Imagery', maxZoom: 19 }
+    );
+
+    const esriLabels = L.tileLayer(
+        esriBase + '/Reference/World_Boundaries_and_Places/MapServer/tile/{z}/{y}/{x}',
+        { maxZoom: 19 }
+    );
 
     const satelliteLayer = L.layerGroup([esriSat, esriLabels]);
+
 
     // 3. زر التبديل في أعلى يسار الخريطة
     L.control.layers({
